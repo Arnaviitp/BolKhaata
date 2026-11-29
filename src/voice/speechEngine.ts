@@ -59,6 +59,40 @@ export function stopSpeaking(): void {
   }
 }
 
+function pickHumanVoice(voices: SpeechSynthesisVoice[], bcp47: string): SpeechSynthesisVoice | null {
+  const target = bcp47.toLowerCase();
+  const langPrefix = target.split('-')[0];
+
+  const scoreVoice = (v: SpeechSynthesisVoice): number => {
+    const vl = v.lang.toLowerCase();
+    const vn = v.name.toLowerCase();
+    let score = 0;
+
+    if (vl === target) score += 100;
+    else if (vl.startsWith(langPrefix)) score += 60;
+    else if (vl.includes('-in')) score += 25;
+    else return -1;
+
+    // Strongly prefer neural / natural / Google voices over robotic legacy SAPI voices
+    if (/expressive|natural|neural|wavenet|online/.test(vn)) score += 50;
+    if (/google/.test(vn)) score += 45;
+    if (/swara|madhur|neerja|prabhat|aditi|raveena/.test(vn)) score += 30;
+    if (/hemant|kalpana|ravi|heera/.test(vn)) score -= 20;
+    return score;
+  };
+
+  let best: SpeechSynthesisVoice | null = null;
+  let bestScore = -1;
+  for (const v of voices) {
+    const s = scoreVoice(v);
+    if (s > bestScore) {
+      bestScore = s;
+      best = v;
+    }
+  }
+  return best;
+}
+
 export function speakSentence(text: string, lang: LanguageCode): Promise<void> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -68,21 +102,21 @@ export function speakSentence(text: string, lang: LanguageCode): Promise<void> {
 
     try {
       window.speechSynthesis.cancel();
-      const cleanSpoken = text.replace(/₹/g, '').trim();
+      const cleanSpoken = text
+        .replace(/₹/g, 'rupaye ')
+        .replace(/\s+/g, ' ')
+        .trim();
       const utterance = new SpeechSynthesisUtterance(cleanSpoken);
       const bcp47 = LANGUAGE_TO_BCP47[lang] || 'hi-IN';
       utterance.lang = bcp47;
-      utterance.rate = 0.96;
-      utterance.pitch = 1.0;
+      // Slightly warmer conversational pitch & natural pace
+      utterance.rate = 0.98;
+      utterance.pitch = 1.03;
 
       const voices = window.speechSynthesis.getVoices();
-      const exactVoice = voices.find((v) => v.lang.toLowerCase() === bcp47.toLowerCase());
-      const prefixVoice = voices.find((v) =>
-        v.lang.toLowerCase().startsWith(bcp47.split('-')[0].toLowerCase())
-      );
-      const indianFallback = voices.find((v) => v.lang.toLowerCase().includes('-in'));
-      if (exactVoice || prefixVoice || indianFallback) {
-        utterance.voice = exactVoice || prefixVoice || indianFallback || null;
+      const chosen = pickHumanVoice(voices, bcp47);
+      if (chosen) {
+        utterance.voice = chosen;
       }
 
       let settled = false;
